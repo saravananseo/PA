@@ -1,6 +1,6 @@
 /* Cash Flow service worker: caches the app shell so the app opens offline.
    Bump CACHE_VERSION whenever you change any file, so browsers pick up the update. */
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v4';
 const CACHE = `cashflow-${CACHE_VERSION}`;
 const SHELL = [
   './',

@@ -12,12 +12,12 @@ const CATS = {
 };
 const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const MON_LONG = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-const PALETTE = ['#5b5ce2','#0ea86b','#f59e0b','#e5484d','#0ea5e9','#a855f7','#14b8a6','#f97316','#84cc16','#64748b','#ec4899','#eab308'];
+const PALETTE = ['#7ee8a8','#d6ffe3','#3fb27f','#e7f58a','#8fd3ff','#ffb86b','#b59cff','#6ee7d1','#ff8c82','#94a3a0','#ffd166','#5eead4'];
 const CAT_ICON = { Salary: '💼', Interest: '🏦', Dividend: '📈', Hedging: '🛡️', Others: '🧾',
   Food: '🍲', Cloths: '👕', Medical: '💊', Travel: '✈️', Education: '🎓', Rent: '🏠' };
 const catIcon = c => CAT_ICON[c] || '•';
-const INCOME_COLOR = '#0ea86b';
-const EXPENSE_COLOR = '#e5484d';
+const INCOME_COLOR = '#7ee8a8';
+const EXPENSE_COLOR = '#ff8c82';
 const DAY = 86400000;
 
 /* ================================================================
@@ -88,6 +88,35 @@ function loanSummary() {
   return s;
 }
 
+/* ---- fixed deposits: interest is paid monthly on the anniversary of the given date ---- */
+function fdEvents(F) {
+  const a = parseISO(F.given);
+  const end = F.release ? parseISO(F.release) : todayDate();
+  const ev = [];
+  for (let k = 1; k < 1200; k++) {
+    const d = edate(a, k);
+    if (d > end) break;
+    ev.push(d);
+  }
+  return ev;
+}
+function fdInfo(F, year) {
+  const ev = fdEvents(F);
+  const perMonth = F.capital * F.rate;
+  const inYear = ev.filter(d => d.getFullYear() === year);
+  return { closed: !!F.release, months: ev.length, perMonth, interest: perMonth * ev.length, inYear, interestYear: perMonth * inYear.length };
+}
+function fdTotals(year) {
+  const t = { openCount: 0, principal: 0, monthlyOpen: 0, interestYear: 0, interestAll: 0 };
+  for (const F of state.fds) {
+    const I = fdInfo(F, year);
+    if (!I.closed) { t.openCount++; t.principal += F.capital; t.monthlyOpen += I.perMonth; }
+    t.interestYear += I.interestYear;
+    t.interestAll += I.interest;
+  }
+  return t;
+}
+
 /* ================================================================
    State & persistence
    ================================================================ */
@@ -106,6 +135,7 @@ function seedState() {
     loans: SEED.loans.map((l, i) => ({
       id: 'S' + (i + 1), ref: l.loanNo || '', given: l.given, capital: l.capital, rate: l.rate, release: l.release || null,
     })),
+    fds: SEED.fds.map(f => ({ ...f })),
   };
 }
 function loadState() {
@@ -113,7 +143,10 @@ function loadState() {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) {
       const s = JSON.parse(raw);
-      if (s && Array.isArray(s.tx) && Array.isArray(s.loans) && s.assets && Array.isArray(s.assetNames)) return s;
+      if (s && Array.isArray(s.tx) && Array.isArray(s.loans) && s.assets && Array.isArray(s.assetNames)) {
+        if (!Array.isArray(s.fds)) s.fds = SEED.fds.map(f => ({ ...f })); // migrate saves made before FDs existed
+        return s;
+      }
     }
   } catch (e) { /* fall through to seed */ }
   return seedState();
@@ -298,6 +331,7 @@ function viewDashboard() {
   const avgExp = active.length ? pExp / active.length : 0;
   const best = months.filter(m => inc[m - 1]).map(m => ({ m, net: inc[m - 1] - exp[m - 1] })).sort((a, b) => b.net - a.net)[0];
   const ls = loanSummary();
+  const fd = fdTotals(y);
 
   const recent = state.tx.filter(t => +t.date.slice(0, 4) === y)
     .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
@@ -309,6 +343,7 @@ function viewDashboard() {
   if (best) insights.push(`Best savings month: <b>${MON_LONG[best.m - 1]}</b> with ${inr(best.net)} saved.`);
   if (nwChange != null) insights.push(`Net worth is ${nwChange >= 0 ? 'up' : 'down'} <b>${inr(Math.abs(nwChange))}</b> since ${fmtDate(keys[0] + '-01')}.`);
   if (ls.openCount) insights.push(`Open gold loans earn about <b>${inr(ls.monthlyInterest)}</b> a month in interest.`);
+  if (fd.openCount) insights.push(`Open fixed deposits pay about <b>${inr(fd.monthlyOpen)}</b> a month.`);
 
   const nwPrev = keys.length > 1 ? rowTotal(state.assets[keys[keys.length - 2]]) : null;
   const nwDelta = nwPrev != null ? nw - nwPrev : null;
@@ -362,6 +397,16 @@ function viewDashboard() {
     <section class="card" style="margin-top:14px">
       <div class="card-head"><h2>Net worth</h2><span class="muted">${keys.length ? keys.length + ' snapshot' + (keys.length > 1 ? 's' : '') : ''}</span></div>
       ${svgLine(keys.map(k => MON[+k.slice(5, 7) - 1]), keys.map(k => rowTotal(state.assets[k])))}
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h2>Fixed deposits</h2><button class="link" data-nav="fds">View all</button></div>
+      <div class="stats" style="margin-bottom:0">
+        ${kpi('Open principal', inr(fd.principal), `${fd.openCount} open deposit${fd.openCount === 1 ? '' : 's'}`)}
+        ${kpi('Interest / month', inr(fd.monthlyOpen), 'From open deposits', 'pos')}
+        ${kpi(`Interest in ${y}`, inr(fd.interestYear), periodLabel(), 'pos')}
+        ${kpi('Interest to date', inr(fd.interestAll), 'All deposits', 'pos')}
+      </div>
     </section>
 
     <section class="card">
@@ -536,6 +581,128 @@ function viewLoans() {
     <p class="note">Interest is capital × monthly rate × months. A part month counts once it passes 5 days, as in your workbook. Open loans accrue up to today.</p>`;
 }
 
+function fdStrip(F, year) {
+  const I = fdInfo(F, year);
+  const rel = F.release ? parseISO(F.release) : null;
+  const now = todayDate();
+  const given = parseISO(F.given);
+  let html = '';
+  for (let m = 0; m < 12; m++) {
+    const monthEnd = new Date(year, m + 1, 0);
+    const notStarted = monthEnd < given;
+    const future = new Date(year, m, 1) > now;
+    const isRel = rel && rel.getFullYear() === year && rel.getMonth() === m;
+    const hasEv = I.inYear.some(d => d.getMonth() === m);
+    const cls = notStarted || future ? 'idle' : isRel ? 'star' : hasEv ? 'tick' : 'idle';
+    html += `<span class="mc" title="${MON_LONG[m]}"><i class="${cls}"></i><em>${MON[m][0]}</em></span>`;
+  }
+  return html;
+}
+
+function fdCardHTML(F) {
+  const y = ui.year;
+  const I = fdInfo(F, y);
+  const rate = Number((F.rate * 100).toFixed(2));
+  return `
+    <button class="fd" data-fd="${esc(F.id)}">
+      <div class="fd-top">
+        <div class="row-main"><b>Deposit from ${fmtDate(F.given)}</b><small>${inr(F.capital)} · ${rate}% a month</small></div>
+        <span class="pill ${I.closed ? '' : 'open'}">${I.closed ? 'Closed ' + fmtDate(F.release) : 'Open'}</span>
+      </div>
+      <div class="fd-strip">${fdStrip(F, y)}</div>
+      <div class="fd-bot"><span>Interest in ${y}</span><b class="pos">${inr(I.interestYear)}</b></div>
+    </button>`;
+}
+
+function viewFDs() {
+  const y = ui.year;
+  const t = fdTotals(y);
+  const rows = state.fds
+    .map(F => ({ F, I: fdInfo(F, y) }))
+    .sort((a, b) => (a.I.closed - b.I.closed) || b.F.given.localeCompare(a.F.given));
+  const byMonth = Array(12).fill(0);
+  rows.forEach(r => r.I.inYear.forEach(d => { byMonth[d.getMonth()] += r.I.perMonth; }));
+
+  return `
+    <section class="stats">
+      ${kpi('Open principal', inr(t.principal), `${t.openCount} open deposit${t.openCount === 1 ? '' : 's'}`)}
+      ${kpi('Interest / month', inr(t.monthlyOpen), 'From open deposits', 'pos')}
+      ${kpi(`Interest in ${y}`, inr(t.interestYear), 'Credited this year', 'pos')}
+      ${kpi('Interest to date', inr(t.interestAll), `${state.fds.length} deposits in total`, 'pos')}
+    </section>
+    <section class="card">
+      <div class="card-head"><h2>Interest credited · ${y}</h2></div>
+      ${t.interestYear ? svgBars(MON, [{ name: 'Interest', values: byMonth, color: INCOME_COLOR }], { h: 180 })
+        : '<p class="muted">No interest credited in this year.</p>'}
+    </section>
+    <div class="toolrow">
+      <span class="muted" style="font-size:13px">Tap a deposit to edit or close it</span>
+      <button class="primary" data-act="newFD">+ Add FD</button>
+    </div>
+    ${rows.length ? rows.map(r => fdCardHTML(r.F)).join('') : '<div class="card empty">No fixed deposits yet.</div>'}
+    <p class="note">Each deposit pays its monthly interest on the anniversary of the given date. Filled dots are months credited, the star marks the month it closed, and hollow dots are not yet due. Closing dates for the two August 2026 deposits are assumed to be the same day as the given date.</p>`;
+}
+
+function openFDDialog(F) {
+  const isNew = !F;
+  const d = F || { given: todayISO(), capital: '', rate: 0.015, release: '' };
+  const I = F ? fdInfo(F, ui.year) : null;
+  const body = `
+    <div class="fields">
+      <div class="inline" style="grid-template-columns:1fr 1fr">
+        <label>Given on<input name="given" type="date" required value="${esc(d.given)}"></label>
+        <label>Capital (₹)<input name="capital" type="number" inputmode="decimal" min="1" step="1" required value="${esc(d.capital)}"></label>
+      </div>
+      <div class="inline" style="grid-template-columns:1fr 1fr">
+        <label>Interest per month (%)<input name="rate" type="number" inputmode="decimal" min="0" step="0.01" required value="${esc(Number((d.rate * 100).toFixed(2)))}"></label>
+        <label>Closed on (blank if open)<input name="release" type="date" value="${esc(d.release || '')}"></label>
+      </div>
+      ${I ? `<p class="note" style="margin:0">${I.months} monthly payout${I.months === 1 ? '' : 's'} so far · interest ${inr(I.interest)}</p>` : ''}
+    </div>
+    <div class="sheet-actions" style="flex-wrap:wrap">
+      ${isNew ? '' : '<button type="button" class="danger" data-sheet-act="del">Delete</button>'}
+      ${F && !F.release ? '<button type="button" class="ghost" data-sheet-act="close">Mark closed today</button>' : ''}
+      ${F && F.release ? '<button type="button" class="ghost" data-sheet-act="reopen">Reopen deposit</button>' : ''}
+      <span class="grow"></span>
+      <button type="submit" class="primary">${isNew ? 'Add deposit' : 'Save'}</button>
+    </div>`;
+  openSheet(isNew ? 'New fixed deposit' : 'Fixed deposit', body, {
+    submit: f => saveFD(f, F ? F.id : null),
+    actions: {
+      del: () => deleteFD(F.id),
+      close: f => { f.elements.release.value = todayISO(); if (saveFD(f, F.id)) closeSheet(); },
+      reopen: f => { f.elements.release.value = ''; if (saveFD(f, F.id)) closeSheet(); },
+    },
+  });
+}
+function saveFD(form, id) {
+  const capital = Number(form.elements.capital.value);
+  const rate = Number(form.elements.rate.value) / 100;
+  const given = form.elements.given.value;
+  const release = form.elements.release.value || null;
+  if (!given) { toast('Pick the date it was given'); return false; }
+  if (!(capital > 0)) { toast('Capital must be more than zero'); return false; }
+  if (!(rate >= 0)) { toast('Enter a valid rate'); return false; }
+  if (release && release < given) { toast('Closing date is before the given date'); return false; }
+  const rec = { id: id || 'F' + newId(), given, capital, rate: Math.round(rate * 1e6) / 1e6, release };
+  if (id) {
+    const i = state.fds.findIndex(x => x.id === id);
+    if (i >= 0) state.fds[i] = rec; else state.fds.push(rec);
+  } else state.fds.push(rec);
+  persist();
+  toast(id ? 'Deposit updated' : 'Deposit added');
+  render();
+  return true;
+}
+function deleteFD(id) {
+  if (!confirm('Delete this fixed deposit record?')) return;
+  state.fds = state.fds.filter(x => x.id !== id);
+  persist();
+  closeSheet();
+  toast('Deposit deleted');
+  render();
+}
+
 function viewSettings() {
   const dates = state.tx.map(t => t.date).sort();
   const bytes = new Blob([localStorage.getItem(STORE_KEY) || '']).size;
@@ -546,6 +713,7 @@ function viewSettings() {
         <li><span>Transactions</span><span>${state.tx.length}</span></li>
         <li><span>Date range</span><span>${dates.length ? `${fmtDate(dates[0])} – ${fmtDate(dates[dates.length - 1])}` : '—'}</span></li>
         <li><span>Gold loans</span><span>${state.loans.length}</span></li>
+        <li><span>Fixed deposits</span><span>${state.fds.length}</span></li>
         <li><span>Balance snapshots</span><span>${Object.keys(state.assets).length}</span></li>
         <li><span>Stored on this device</span><span>${(bytes / 1024).toFixed(0)} KB</span></li>
       </ul>
@@ -563,7 +731,7 @@ function viewSettings() {
 
     <section class="card">
       <h2>Reset</h2>
-      <p class="muted" style="margin:0 0 12px">Replace everything with the original data from Cash-Flow.xlsx. Your additions will be lost.</p>
+      <p class="muted" style="margin:0 0 12px">Replace everything with the original data from Cash-Flow.xlsx and fd.xlsx. Your additions will be lost.</p>
       <button class="danger" data-act="reset">Restore original workbook data</button>
     </section>
 
@@ -573,12 +741,13 @@ function viewSettings() {
     </section>`;
 }
 
-const VIEWS = { dashboard: viewDashboard, ledger: viewLedger, assets: viewAssets, loans: viewLoans, settings: viewSettings };
+const VIEWS = { dashboard: viewDashboard, ledger: viewLedger, assets: viewAssets, loans: viewLoans, fds: viewFDs, settings: viewSettings };
 const TITLES = {
   dashboard: ['Cash Flow', 'Your money at a glance'],
   ledger: ['Ledger', 'Every income and expense'],
   assets: ['Assets', 'Net worth and holdings'],
   loans: ['Gold loans', 'Money you have lent out'],
+  fds: ['Fixed deposits', 'Monthly interest from your FDs'],
   settings: ['Settings', 'Data and backup'],
 };
 
@@ -863,6 +1032,7 @@ function importFile(file) {
   reader.onload = () => {
     let s;
     try { s = JSON.parse(reader.result); } catch (e) { s = null; }
+    if (s && !Array.isArray(s.fds)) s.fds = [];
     if (!s || !Array.isArray(s.tx) || !Array.isArray(s.loans) || !s.assets || !Array.isArray(s.assetNames)) {
       toast('That file is not a Cash Flow backup');
       return;
@@ -890,6 +1060,7 @@ const ACTIONS = {
   newTx: () => openTxDialog(null),
   more: () => { ui.ledgerLimit += 150; renderLedgerList(); },
   newLoan: () => openLoanDialog(null),
+  newFD: () => openFDDialog(null),
   recordAssets: () => openAssetDialog(),
   exportBackup,
   exportCsv,
@@ -898,12 +1069,17 @@ const ACTIONS = {
 };
 
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-nav],[data-tx],[data-loan],[data-act],[data-set]');
+  const el = e.target.closest('[data-nav],[data-tx],[data-loan],[data-fd],[data-act],[data-set]');
   if (!el) return;
   if (el.dataset.nav) return navTo(el.dataset.nav);
   if (el.dataset.tx) {
     const t = state.tx.find(x => x.id === el.dataset.tx);
     if (t) openTxDialog(t);
+    return;
+  }
+  if (el.dataset.fd) {
+    const F = state.fds.find(x => x.id === el.dataset.fd);
+    if (F) openFDDialog(F);
     return;
   }
   if (el.dataset.loan) {

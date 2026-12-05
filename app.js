@@ -12,9 +12,12 @@ const CATS = {
 };
 const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const MON_LONG = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-const PALETTE = ['#0f766e','#f59e0b','#6366f1','#e11d48','#0ea5e9','#84cc16','#a855f7','#f97316','#14b8a6','#64748b','#db2777','#eab308'];
-const INCOME_COLOR = '#15803d';
-const EXPENSE_COLOR = '#dc2626';
+const PALETTE = ['#5b5ce2','#0ea86b','#f59e0b','#e5484d','#0ea5e9','#a855f7','#14b8a6','#f97316','#84cc16','#64748b','#ec4899','#eab308'];
+const CAT_ICON = { Salary: '💼', Interest: '🏦', Dividend: '📈', Hedging: '🛡️', Others: '🧾',
+  Food: '🍲', Cloths: '👕', Medical: '💊', Travel: '✈️', Education: '🎓', Rent: '🏠' };
+const catIcon = c => CAT_ICON[c] || '•';
+const INCOME_COLOR = '#0ea86b';
+const EXPENSE_COLOR = '#e5484d';
 const DAY = 86400000;
 
 /* ================================================================
@@ -42,6 +45,7 @@ const compact = n => {
   if (a >= 1e3) return s + '₹' + (a / 1e3).toFixed(0) + 'k';
   return s + '₹' + Math.round(a);
 };
+const short = n => { const a = Math.abs(n), s = n < 0 ? '−' : ''; if (a >= 1e7) return s + '₹' + (a / 1e7).toFixed(2) + ' Cr'; if (a >= 1e5) return s + '₹' + (a / 1e5).toFixed(2) + ' L'; return inr(n); };
 const pct = (x, dec = 1) => (isFinite(x) ? (x * 100).toFixed(dec) + '%' : '—');
 const fmtDate = s => { const d = parseISO(s); return `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`; };
 const decimalsFor = n => (Number(n) % 1 ? 2 : 0);
@@ -236,7 +240,7 @@ function svgLine(labels, values, { h = 200 } = {}) {
   labels.forEach((l, i) => {
     out += `<text class="axis" x="${x(i).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(l)}</text>`;
   });
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Line chart"><defs><linearGradient id="lineFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#14b8a6" stop-opacity=".35"/><stop offset="1" stop-color="#14b8a6" stop-opacity="0"/></linearGradient></defs>${out}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Line chart"><defs><linearGradient id="lineFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" style="stop-color:var(--accent)" stop-opacity=".28"/><stop offset="1" style="stop-color:var(--accent)" stop-opacity="0"/></linearGradient></defs>${out}</svg>`;
 }
 
 function svgDonut(items) {
@@ -306,21 +310,29 @@ function viewDashboard() {
   if (nwChange != null) insights.push(`Net worth is ${nwChange >= 0 ? 'up' : 'down'} <b>${inr(Math.abs(nwChange))}</b> since ${fmtDate(keys[0] + '-01')}.`);
   if (ls.openCount) insights.push(`Open gold loans earn about <b>${inr(ls.monthlyInterest)}</b> a month in interest.`);
 
-  return `
-    <div class="toolbar">
-      <select data-bind="period" aria-label="Period">
-        <option value="ytd" ${ui.period === 'ytd' ? 'selected' : ''}>Year to date</option>
-        <option value="year" ${ui.period === 'year' ? 'selected' : ''}>Full year</option>
-        ${range(1, 12).map(m => `<option value="${m}" ${ui.period === String(m) ? 'selected' : ''}>${MON_LONG[m - 1]}</option>`).join('')}
-      </select>
-    </div>
+  const nwPrev = keys.length > 1 ? rowTotal(state.assets[keys[keys.length - 2]]) : null;
+  const nwDelta = nwPrev != null ? nw - nwPrev : null;
+  const periodChips = [['ytd', 'Year to date'], ['year', 'Full year'],
+    ...range(1, 12).map(m => [String(m), MON[m - 1]])]
+    .map(([v, l]) => `<button class="chip" data-set="period" data-value="${v}" aria-pressed="${ui.period === v}">${l}</button>`).join('');
 
-    <section class="kpis">
-      ${kpi('Income', inr(pInc), periodLabel(), 'pos')}
-      ${kpi('Expenses', inr(pExp), periodLabel(), 'neg')}
-      ${kpi('Net savings', inr(net), `${pct(rate)} savings rate`, net >= 0 ? 'pos' : 'neg')}
-      ${kpi('Net worth', lastKey ? inr(nw) : '—', lastKey ? `As of ${MON_LONG[+lastKey.slice(5, 7) - 1]} ${lastKey.slice(0, 4)}` : 'No balances yet')}
+  return `
+    <div class="hscroll" role="group" aria-label="Period">${periodChips}</div>
+
+    <section class="hero">
+      <div class="hero-top">
+        <span class="hero-label">Net worth</span>
+        ${nwDelta != null ? `<span class="hero-pill" title="Change from the previous month">${nwDelta >= 0 ? '▲' : '▼'} ${short(Math.abs(nwDelta))} vs ${MON[+keys[keys.length - 2].slice(5, 7) - 1]}</span>` : ''}
+      </div>
+      <div class="hero-amt">${lastKey ? inr(nw) : '—'}</div>
+      <div class="hero-sub">${lastKey ? `As of ${MON_LONG[+lastKey.slice(5, 7) - 1]} · ${Object.keys(state.assets[lastKey]).length} assets` : 'Record balances to see net worth'}</div>
+      <div class="hero-stats">
+        <div title="${inr(pInc)}"><span>Income</span><b>${short(pInc)}</b></div>
+        <div title="${inr(pExp)}"><span>Expenses</span><b>${short(pExp)}</b></div>
+        <div title="${inr(net)}"><span>Saved · ${pct(rate, 0)}</span><b>${short(net)}</b></div>
+      </div>
     </section>
+    <p class="note" style="margin-top:-4px">Income, expenses and savings for ${esc(periodLabel().toLowerCase())}.</p>
 
     <section class="card">
       <div class="card-head"><h2>Income vs expenses</h2><span class="muted">${y}</span></div>
@@ -359,7 +371,7 @@ function viewDashboard() {
 
     <section class="card">
       <div class="card-head"><h2>Recent activity</h2><button class="link" data-nav="ledger">See all</button></div>
-      ${recent.length ? `<div class="day">${recent.map(txRowHTML).join('')}</div>` : '<p class="muted">No transactions yet.</p>'}
+      ${recent.length ? `<div class="day">${recent.map(t => txRowHTML(t, true)).join('')}</div>` : '<p class="muted">No transactions yet.</p>'}
     </section>`;
 }
 
@@ -371,7 +383,7 @@ function viewLedger() {
         ${range(1, 12).map(m => `<option value="${m}" ${ui.ledgerMonth === String(m) ? 'selected' : ''}>${MON_LONG[m - 1]}</option>`).join('')}
       </select>
       <select data-bind="ledgerType" aria-label="Type">
-        <option value="all" ${ui.ledgerType === 'all' ? 'selected' : ''}>Income & expenses</option>
+        <option value="all" ${ui.ledgerType === 'all' ? 'selected' : ''}>All entries</option>
         <option value="income" ${ui.ledgerType === 'income' ? 'selected' : ''}>Income only</option>
         <option value="expense" ${ui.ledgerType === 'expense' ? 'selected' : ''}>Expenses only</option>
       </select>
@@ -423,11 +435,11 @@ function renderLedgerList() {
   if (el) el.innerHTML = html;
 }
 
-function txRowHTML(t) {
+function txRowHTML(t, showDate = false) {
   return `
     <button class="row" data-tx="${esc(t.id)}">
-      <span class="dot ${t.type}"></span>
-      <span class="row-main"><b>${esc(t.cat)}</b>${t.note ? `<small>${esc(t.note)}</small>` : ''}</span>
+      <span class="badge ${t.type}" aria-hidden="true">${catIcon(t.cat)}</span>
+      <span class="row-main"><b>${esc(t.cat)}</b>${t.note ? `<small>${esc(t.note)}</small>` : (showDate ? `<small>${fmtDate(t.date)}</small>` : '')}</span>
       <span class="amt ${t.type}">${t.type === 'income' ? '+' : '−'}${inr(t.amount, decimalsFor(t.amount))}</span>
     </button>`;
 }
